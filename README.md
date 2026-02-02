@@ -1,174 +1,212 @@
-# 🏥 Medical Facial Recognition API
+# Medical Facial Recognition API - Firebase/Firestore Edition
 
-A secure, production-ready REST API for patient identification using facial recognition technology. Designed for emergency medical applications where rapid patient identification is critical.
+API REST cloud-native pour l'identification de patients par reconnaissance faciale, utilisant **Google Cloud Firestore** comme base de données unique et **Firestore Vector Search** pour la recherche de similarité.
 
-## 📋 Table of Contents
-
-- [Overview](#overview)
-- [Features](#features)
-- [Architecture](#architecture)
-- [Quick Start](#quick-start)
-- [API Documentation](#api-documentation)
-- [Configuration](#configuration)
-- [Testing](#testing)
-- [Security](#security)
-- [Performance](#performance)
-- [Troubleshooting](#troubleshooting)
-
-## 🎯 Overview
-
-### Use Case
-
-Emergency medical personnel photograph an unconscious or unresponsive patient. The API identifies them by comparing their face against all registered patients and returns their patient ID. The mobile app then retrieves their medical records.
-
-### How It Works
-
-1. **Registration**: A patient's face is photographed → A 128D facial embedding is extracted → Only the embedding is stored (never the image)
-2. **Identification**: A face photo is uploaded → Embedding extracted → Compared against ALL stored embeddings (1:N) → Best match returned with confidence score
-
-## ✨ Features
-
-- **1:N Facial Identification**: Compare against entire patient database
-- **Privacy-First**: Only facial embeddings stored, never images
-- **High Performance**: Vectorized NumPy operations for fast matching
-- **Secure**: API Key or JWT authentication
-- **Production Ready**: Docker deployment, health checks, logging
-- **Configurable**: Adjustable similarity threshold, model selection
-
-## 🏗️ Architecture
+## Architecture
 
 ```
-app/
-├── main.py                 # FastAPI application entry point
-├── database.py             # Database connection management
-├── core/
-│   ├── config.py          # Configuration settings
-│   ├── security.py        # Authentication utilities
-│   └── dependencies.py    # FastAPI dependencies
-├── models/
-│   ├── db_models.py       # SQLAlchemy models
-│   └── schemas.py         # Pydantic schemas
-├── routers/
-│   ├── patients.py        # Patient CRUD endpoints
-│   ├── health.py          # Health check endpoints
-│   └── auth.py            # Authentication endpoints
-└── services/
-    ├── face_recognition_service.py  # Facial embedding extraction
-    └── patient_service.py           # Patient data management
+┌─────────────────┐     ┌──────────────────┐     ┌─────────────────────┐
+│   Client App    │────▶│   FastAPI        │────▶│  Google Firestore   │
+│  (Mobile/Web)   │     │   + face_recog   │     │  + Vector Search    │
+└─────────────────┘     └──────────────────┘     └─────────────────────┘
+        │                       │                         │
+        │                       ▼                         │
+        │               Extract 128D                      │
+        │               Embedding                         │
+        │                       │                         │
+        │                       ▼                         │
+        └──────── JSON Response ◀─────── KNN Search ──────┘
 ```
 
-## 🚀 Quick Start
+**Important :** Toute la recherche de similarité vectorielle est effectuée par Firestore, PAS localement avec numpy.
 
-### Prerequisites
+## Fonctionnalités
 
-- Docker & Docker Compose
-- Git
+- **Enregistrement** : Extraction et stockage d'embeddings faciaux dans Firestore
+- **Identification 1:N** : Recherche KNN via Firestore Vector Search
+- **Cloud-Native** : Aucune base de données locale, tout est dans Firestore
+- **Sécurisé** : API Key ou JWT, pas de stockage d'images
 
-### Installation
+## Prérequis
 
-1. **Clone the repository**
+- Docker
+- Compte Google Cloud avec Firestore activé
+- Fichier `serviceAccount.json` de Firebase
+
+## Installation
+
+### 1. Cloner le projet
+
 ```bash
 git clone <repository-url>
 cd reconnaissaceFaciale
 ```
 
-2. **Configure environment**
+### 2. Configurer Firebase
+
+#### a. Créer un projet Firebase
+
+1. Aller sur [Firebase Console](https://console.firebase.google.com/)
+2. Créer un nouveau projet ou utiliser un existant
+3. Activer **Firestore Database** (mode production)
+
+#### b. Obtenir les credentials
+
+1. Firebase Console → Paramètres du projet → Comptes de service
+2. Cliquer sur "Générer une nouvelle clé privée"
+3. Télécharger le fichier JSON
+4. Renommer en `serviceAccount.json`
+5. Placer à la racine du projet
+
+#### c. Créer l'index vectoriel (OBLIGATOIRE)
+
+Pour que Firestore Vector Search fonctionne, vous devez créer un index composé.
+
+**Option 1 : Via Firebase Console**
+1. Firestore → Index → Index composés
+2. Créer un nouvel index :
+   - Collection : `patients`
+   - Champ : `embedding` - Type : `Vector`
+   - Champ : `created_at` - Ordre : `Ascending`
+
+**Option 2 : Via gcloud CLI**
+
+```bash
+gcloud firestore indexes composite create \
+  --collection-group=patients \
+  --field-config field-path=embedding,vector-config='{"dimension":"128","flat": "{}"}' \
+  --project=YOUR_PROJECT_ID
+```
+
+**Option 3 : Via fichier firestore.indexes.json**
+
+Créer `firestore.indexes.json` :
+
+```json
+{
+  "indexes": [
+    {
+      "collectionGroup": "patients",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "embedding",
+          "vectorConfig": {
+            "dimension": 128,
+            "flat": {}
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+Puis déployer :
+```bash
+firebase deploy --only firestore:indexes
+```
+
+### 3. Configurer l'environnement
+
 ```bash
 cp .env.example .env
-# Edit .env and set secure API_KEY and JWT_SECRET_KEY
 ```
 
-3. **Start the services**
+Modifier `.env` :
+
+```env
+# Firebase
+FIREBASE_PROJECT_ID=votre-projet-firebase
+FIREBASE_CREDENTIALS_PATH=/app/serviceAccount.json
+
+# Sécurité
+API_KEY=votre-cle-api-securisee
+JWT_SECRET_KEY=votre-secret-jwt
+
+# Vector Search
+SIMILARITY_THRESHOLD=0.4
+DISTANCE_MEASURE=COSINE
+```
+
+### 4. Construire et lancer
+
 ```bash
-docker-compose up -d
+# Build l'image Docker
+docker build -t facial-recognition-api .
+
+# Lancer le conteneur
+docker run -d \
+  --name facial-api \
+  -p 8000:8000 \
+  -v $(pwd)/serviceAccount.json:/app/serviceAccount.json:ro \
+  --env-file .env \
+  facial-recognition-api
 ```
 
-4. **Verify installation**
+### 5. Vérifier
+
 ```bash
 curl http://localhost:8000/health
 ```
 
-Expected response:
+Réponse attendue :
 ```json
 {
   "status": "healthy",
-  "version": "1.0.0",
-  "database": "healthy",
-  "face_recognition": "available",
-  "timestamp": "2024-01-01T12:00:00.000Z"
+  "version": "2.0.0",
+  "firestore": "connected",
+  "face_recognition": "available"
 }
 ```
 
-### Access Points
+## API Endpoints
 
-- **API**: http://localhost:8000
-- **Swagger Docs**: http://localhost:8000/docs
-- **ReDoc**: http://localhost:8000/redoc
-- **pgAdmin** (optional): http://localhost:5050
+### Authentification
 
-## 📚 API Documentation
+Toutes les routes (sauf `/health`) requièrent une authentification.
 
-### Authentication
-
-All endpoints except `/health` require authentication. Use one of:
-
-**Option 1: API Key**
+**Header API Key :**
 ```bash
-curl -H "X-API-Key: your-api-key" http://localhost:8000/api/v1/patients
+curl -H "X-API-Key: votre-cle-api" http://localhost:8000/api/v1/patients
 ```
 
-**Option 2: JWT Token**
+**ou JWT Bearer :**
 ```bash
-# Get token
-curl -X POST http://localhost:8000/auth/token \
-  -H "Content-Type: application/json" \
-  -d '{"api_key": "your-api-key"}'
-
-# Use token
 curl -H "Authorization: Bearer <token>" http://localhost:8000/api/v1/patients
 ```
 
-### Endpoints
+### POST /api/v1/register/{patient_id}
 
-#### Register Patient
-```bash
-POST /api/v1/register/{patient_id}
-```
+Enregistrer le visage d'un patient.
 
-Register a new patient's face.
-
-**Request:**
 ```bash
 curl -X POST "http://localhost:8000/api/v1/register/PATIENT001" \
-  -H "X-API-Key: your-secure-api-key-change-in-production" \
-  -F "image=@/path/to/patient_photo.jpg"
+  -H "X-API-Key: votre-cle-api" \
+  -F "image=@photo_patient.jpg"
 ```
 
-**Response:**
+**Réponse :**
 ```json
 {
   "success": true,
   "patient_id": "PATIENT001",
-  "message": "Patient registered successfully",
+  "message": "Patient registered successfully in Firestore",
   "embedding_dimension": 128
 }
 ```
 
-#### Identify Patient
-```bash
-POST /api/v1/identify
-```
+### POST /api/v1/identify
 
-Identify a patient from their face photo (1:N comparison).
+Identifier un patient (recherche 1:N via Firestore Vector Search).
 
-**Request:**
 ```bash
 curl -X POST "http://localhost:8000/api/v1/identify" \
-  -H "X-API-Key: your-secure-api-key-change-in-production" \
-  -F "image=@/path/to/unknown_face.jpg"
+  -H "X-API-Key: votre-cle-api" \
+  -F "image=@photo_inconnu.jpg"
 ```
 
-**Response (Match Found):**
+**Réponse (trouvé) :**
 ```json
 {
   "found": true,
@@ -179,7 +217,7 @@ curl -X POST "http://localhost:8000/api/v1/identify" \
 }
 ```
 
-**Response (No Match):**
+**Réponse (non trouvé) :**
 ```json
 {
   "found": false,
@@ -190,295 +228,225 @@ curl -X POST "http://localhost:8000/api/v1/identify" \
 }
 ```
 
-#### Update Patient Face
-```bash
-PUT /api/v1/patient/{patient_id}
-```
+### PUT /api/v1/patient/{patient_id}
 
-Update a patient's facial embedding with a new photo.
+Mettre à jour l'embedding d'un patient.
 
-**Request:**
 ```bash
 curl -X PUT "http://localhost:8000/api/v1/patient/PATIENT001" \
-  -H "X-API-Key: your-secure-api-key-change-in-production" \
-  -F "image=@/path/to/new_photo.jpg"
+  -H "X-API-Key: votre-cle-api" \
+  -F "image=@nouvelle_photo.jpg"
 ```
 
-**Response:**
-```json
-{
-  "success": true,
-  "patient_id": "PATIENT001",
-  "message": "Patient embedding updated successfully",
-  "embedding_dimension": 128
-}
-```
+### DELETE /api/v1/patient/{patient_id}
 
-#### Delete Patient
-```bash
-DELETE /api/v1/patient/{patient_id}
-```
+Supprimer un patient.
 
-Remove a patient's facial data.
-
-**Request:**
 ```bash
 curl -X DELETE "http://localhost:8000/api/v1/patient/PATIENT001" \
-  -H "X-API-Key: your-secure-api-key-change-in-production"
+  -H "X-API-Key: votre-cle-api"
 ```
 
-**Response:**
+**Réponse :**
 ```json
 {
   "success": true,
   "patient_id": "PATIENT001",
-  "message": "Patient deleted successfully"
+  "message": "Patient deleted successfully from Firestore"
 }
 ```
 
-#### Get Patient Info
+### GET /api/v1/patient/{patient_id}
+
+Récupérer les infos d'un patient.
+
 ```bash
-GET /api/v1/patient/{patient_id}
+curl "http://localhost:8000/api/v1/patient/PATIENT001" \
+  -H "X-API-Key: votre-cle-api"
 ```
 
-Get patient information (without embedding).
+### GET /api/v1/patients
 
-**Response:**
+Lister tous les patients.
+
+```bash
+curl "http://localhost:8000/api/v1/patients?limit=100&offset=0" \
+  -H "X-API-Key: votre-cle-api"
+```
+
+### GET /api/v1/stats
+
+Statistiques du système.
+
+```bash
+curl "http://localhost:8000/api/v1/stats" \
+  -H "X-API-Key: votre-cle-api"
+```
+
+**Réponse :**
 ```json
 {
-  "id": 1,
-  "patient_id": "PATIENT001",
-  "created_at": "2024-01-01T12:00:00.000Z",
-  "updated_at": "2024-01-01T12:00:00.000Z",
-  "metadata": null
+  "total_patients": 150,
+  "embedding_dimension": 128,
+  "similarity_threshold": 0.4,
+  "distance_measure": "COSINE",
+  "storage": "Google Cloud Firestore",
+  "search_engine": "Firestore Vector Search (KNN)"
 }
 ```
 
-#### List Patients
+### GET /health
+
+Vérification de santé (sans authentification).
+
 ```bash
-GET /api/v1/patients?skip=0&limit=100
+curl http://localhost:8000/health
 ```
 
-List all registered patients with pagination.
+## Configuration
 
-**Response:**
-```json
-{
-  "total": 150,
-  "skip": 0,
-  "limit": 100,
-  "patients": [
-    {
-      "id": 1,
-      "patient_id": "PATIENT001",
-      "created_at": "2024-01-01T12:00:00.000Z",
-      "updated_at": "2024-01-01T12:00:00.000Z"
+| Variable | Description | Défaut |
+|----------|-------------|--------|
+| `FIREBASE_PROJECT_ID` | ID du projet Firebase | (requis) |
+| `FIREBASE_CREDENTIALS_PATH` | Chemin vers serviceAccount.json | `/app/serviceAccount.json` |
+| `FIRESTORE_COLLECTION` | Nom de la collection | `patients` |
+| `API_KEY` | Clé API pour l'authentification | (requis) |
+| `SIMILARITY_THRESHOLD` | Seuil de distance max | `0.4` |
+| `DISTANCE_MEASURE` | `COSINE` ou `EUCLIDEAN` | `COSINE` |
+| `VECTOR_SEARCH_TOP_K` | Nombre de résultats KNN | `3` |
+| `FACE_RECOGNITION_MODEL` | `hog` (CPU) ou `cnn` (GPU) | `hog` |
+
+## Sécurité
+
+- Authentification API Key / JWT
+- Aucune image stockée (embeddings uniquement)
+- Validation des fichiers (type, taille, magic bytes)
+- Utilisateur non-root dans Docker
+- Firestore Security Rules recommandées
+
+### Firestore Security Rules
+
+```javascript
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /patients/{patientId} {
+      // Seules les requêtes authentifiées via backend
+      allow read, write: if false;
     }
-  ]
+  }
 }
 ```
 
-#### Health Check
-```bash
-GET /health
-```
+## Architecture du Système : Reconnaissance Faciale
 
-Check system health (no authentication required).
+### POINT D'ENTRÉE & CONFIGURATION
+> Cœur de l'application et gestion de l'environnement.
++-----------------------------------------------------------------------+
+|  [ main.py ] ---------> Point d'entrée FastAPI (Démarrage API)        |
+|  [ .env ] ------------> Variables secrètes & Clés API                 |
+|  [ Dockerfile ] ------> Conteneurisation du projet                    |
+|  [ requirements.txt ] -> Dépendances logicielles                      |
++-----------------------------------------------------------------------+
 
-**Response:**
-```json
-{
-  "status": "healthy",
-  "version": "1.0.0",
-  "database": "healthy",
-  "face_recognition": "available",
-  "timestamp": "2024-01-01T12:00:00.000Z"
-}
-```
+          |
+          v
 
-## ⚙️ Configuration
+### NOYAU & SÉCURITÉ (Core)
+> Gestion des accès, de la configuration globale et de l'injection.
++-----------------------------------------------------------------------+
+|  [ config.py ] -------> Chargement des paramètres système             |
+|  [ security.py ] -----> Logique d'authentification (JWT/OAuth)        |
+|  [ dependencies.py ] -> Injection des dépendances de l'application     |
++-----------------------------------------------------------------------+
 
-### Environment Variables
+          |
+          v
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `API_KEY` | (required) | API key for authentication |
-| `JWT_SECRET_KEY` | (required) | Secret for JWT signing |
-| `DATABASE_URL` | postgresql://... | Database connection URL |
-| `SIMILARITY_THRESHOLD` | 0.6 | Face matching threshold (0.4-0.6 recommended) |
-| `FACE_RECOGNITION_MODEL` | hog | Face detection model (hog/cnn) |
-| `MAX_UPLOAD_SIZE_MB` | 10 | Maximum image upload size |
+### MOTEUR DE SERVICES (Logic)
+> Traitement des données et intelligence artificielle.
++-----------------------------------------------------------------------+
+|  [ face_recognition_service.py ] -> Inférence & Extraction de vecteurs|
+|  [ firestore_service.py ] --------> Vector Search & Cloud Firestore   |
+|  [ serviceAccount.json ] ---------> Accès certifié Firebase           |
++-----------------------------------------------------------------------+
 
-### Similarity Threshold
+          |
+          v
 
-- **0.4**: Very strict - fewer false positives, may miss matches
-- **0.5**: Strict - good balance for high-security environments
-- **0.6**: Default - recommended for most use cases
-- **0.7**: Lenient - more matches, higher false positive risk
+### INTERFACE API (Routers & Schemas)
+> Exposition des services et validation des échanges.
++-----------------------------------------------------------------------+
+|  [ auth.py / patients.py ] -> Endpoints métiers et accès sécurisés    |
+|  [ schemas.py ] ------------> Validation Pydantic des flux entrants   |
+|  [ health.py ] -------------> Monitoring de l'état du serveur         |
++-----------------------------------------------------------------------+
 
-### Face Recognition Model
+## Tests
 
-- **hog**: Faster, CPU-based, good for production
-- **cnn**: More accurate, requires GPU, slower
-
-## 🧪 Testing
-
-### Using Test Script
-
-Create a test script:
-
-```python
-# test_api.py
-import requests
-
-BASE_URL = "http://localhost:8000"
-API_KEY = "your-secure-api-key-change-in-production"
-HEADERS = {"X-API-Key": API_KEY}
-
-# Test health
-response = requests.get(f"{BASE_URL}/health")
-print("Health:", response.json())
-
-# Register a patient
-with open("test_face.jpg", "rb") as f:
-    response = requests.post(
-        f"{BASE_URL}/api/v1/register/TEST001",
-        headers=HEADERS,
-        files={"image": f}
-    )
-print("Register:", response.json())
-
-# Identify
-with open("test_face.jpg", "rb") as f:
-    response = requests.post(
-        f"{BASE_URL}/api/v1/identify",
-        headers=HEADERS,
-        files={"image": f}
-    )
-print("Identify:", response.json())
-```
-
-### Using cURL
+### Script de test
 
 ```bash
-# Health check
+python test_api.py path/to/face_image.jpg
+```
+
+### Tests manuels avec curl
+
+```bash
+# 1. Health check
 curl http://localhost:8000/health
 
-# Register patient
-curl -X POST "http://localhost:8000/api/v1/register/PATIENT001" \
-  -H "X-API-Key: your-secure-api-key-change-in-production" \
-  -F "image=@test_face.jpg"
+# 2. Enregistrer un patient
+curl -X POST "http://localhost:8000/api/v1/register/TEST001" \
+  -H "X-API-Key: votre-cle-api" \
+  -F "image=@face.jpg"
 
-# Identify patient
+# 3. Identifier
 curl -X POST "http://localhost:8000/api/v1/identify" \
-  -H "X-API-Key: your-secure-api-key-change-in-production" \
-  -F "image=@test_face.jpg"
+  -H "X-API-Key: votre-cle-api" \
+  -F "image=@face.jpg"
 
-# Delete patient
-curl -X DELETE "http://localhost:8000/api/v1/patient/PATIENT001" \
-  -H "X-API-Key: your-secure-api-key-change-in-production"
+# 4. Lister
+curl "http://localhost:8000/api/v1/patients" \
+  -H "X-API-Key: votre-cle-api"
+
+# 5. Supprimer
+curl -X DELETE "http://localhost:8000/api/v1/patient/TEST001" \
+  -H "X-API-Key: votre-cle-api"
 ```
 
-### Using Postman
+## Troubleshooting
 
-1. Import the OpenAPI spec from `http://localhost:8000/openapi.json`
-2. Set `X-API-Key` header in collection settings
-3. Test endpoints with sample images
+### "Firestore index required"
 
-## 🔒 Security
+Créez l'index vectoriel comme décrit dans la section Installation.
 
-### Best Practices Implemented
+### "No face detected"
 
-- ✅ API Key & JWT authentication
-- ✅ No image storage (embeddings only)
-- ✅ File type validation (magic bytes check)
-- ✅ Upload size limits
-- ✅ SQL injection prevention (SQLAlchemy ORM)
-- ✅ Rate limiting ready
-- ✅ Audit logging
-- ✅ Non-root Docker user
+- Vérifiez que le visage est visible et bien éclairé
+- Taille minimum du visage : ~80x80 pixels
+- Un seul visage par image
 
-### Production Checklist
+### "Firebase credentials not found"
 
-- [ ] Change `API_KEY` and `JWT_SECRET_KEY`
-- [ ] Enable HTTPS (use reverse proxy like Nginx/Traefik)
-- [ ] Restrict CORS origins
-- [ ] Set up proper firewall rules
-- [ ] Enable database SSL
-- [ ] Set up log aggregation
-- [ ] Configure backup strategy
-
-## 📈 Performance
-
-### Optimization Features
-
-- **Vectorized NumPy**: Batch distance computation
-- **Connection Pooling**: Efficient database connections
-- **Async Endpoints**: Non-blocking I/O
-- **Memory Cleanup**: Images discarded after processing
-
-### Benchmarks (approximate)
-
-| Metric | Value |
-|--------|-------|
-| Registration | ~200-500ms per face |
-| Identification (100 patients) | ~50-100ms |
-| Identification (1000 patients) | ~100-300ms |
-| Identification (10000 patients) | ~500-1000ms |
-
-### Scaling Recommendations
-
-For large databases (>10,000 patients):
-- Consider vector similarity search (pgvector, FAISS)
-- Implement clustering/indexing
-- Use GPU acceleration (CNN model)
-
-## 🐛 Troubleshooting
-
-### Common Issues
-
-**No face detected**
-- Ensure face is clearly visible
-- Check image orientation
-- Minimum face size: ~80x80 pixels
-
-**Low confidence scores**
-- Try better lighting
-- Ensure frontal face view
-- Check for obstructions (masks, glasses)
-
-**Database connection errors**
+Vérifiez que `serviceAccount.json` est bien monté :
 ```bash
-# Check database status
-docker-compose logs db
-
-# Restart services
-docker-compose restart
+docker run -v $(pwd)/serviceAccount.json:/app/serviceAccount.json:ro ...
 ```
 
-**Out of memory**
-- Reduce `DATABASE_POOL_SIZE`
-- Limit concurrent requests
-- Check Docker memory limits
+## Performance
 
-### Logs
+| Opération | Temps moyen |
+|-----------|-------------|
+| Extraction embedding | 200-500ms |
+| Firestore Vector Search (1000 patients) | 50-150ms |
+| Enregistrement complet | 300-600ms |
+| Identification complète | 300-600ms |
 
-```bash
-# View API logs
-docker-compose logs -f api
+## Licence
 
-# View database logs
-docker-compose logs -f db
-```
-
-## 📄 License
-
-[Your License Here]
-
-## 👥 Contributors
-
-Medical Tech Team
+MIT
 
 ---
 
-**⚠️ Disclaimer**: This system is designed for medical emergency identification. Ensure compliance with local regulations regarding biometric data storage and patient privacy (HIPAA, GDPR, etc.).
+** Avertissement** : Ce système manipule des données biométriques sensibles. Assurez-vous de respecter les réglementations locales (RGPD, HIPAA, etc.).

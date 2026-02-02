@@ -1,22 +1,22 @@
 """
-Patient API endpoints.
+Patient API endpoints for Firebase/Firestore architecture.
 Handles registration, identification, update, and deletion of patient facial data.
+All vector similarity search is performed by Firestore, not locally.
 """
 
 import logging
+import json
 from typing import Optional
 from fastapi import APIRouter, Depends, File, UploadFile, HTTPException, status, Query
-from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_db, get_authenticated_user, validate_image_file
+from app.core.dependencies import get_authenticated_user, validate_image_file
 from app.core.config import settings
 from app.services.face_recognition_service import face_recognition_service
-from app.services.patient_service import PatientService
+from app.services.firestore_service import firestore_service
 from app.models.schemas import (
     RegisterResponse,
     IdentifyResponse,
     PatientResponse,
-    PatientUpdate,
     ErrorResponse
 )
 
@@ -41,12 +41,13 @@ router = APIRouter(prefix="/api/v1", tags=["Patients"])
     },
     summary="Register patient face",
     description="""
-    Register a new patient by extracting and storing their facial embedding.
+    Register a new patient by extracting and storing their facial embedding in Firestore.
     
     **Important:**
-    - Only the facial embedding (128D vector) is stored, NOT the image
+    - Only the facial embedding (128D vector) is stored in Firestore, NOT the image
     - Image is processed in memory and immediately discarded
     - Only one face should be present in the image
+    - Embedding is stored as a Firestore Vector for native vector search
     
     **Input:**
     - patient_id: Unique patient identifier from medical system
@@ -56,18 +57,17 @@ router = APIRouter(prefix="/api/v1", tags=["Patients"])
     1. Validate image format and size
     2. Detect face in image
     3. Extract 128D facial embedding
-    4. Store embedding in database
-    5. Discard image (never saved to disk)
+    4. Store embedding as Vector in Firestore
+    5. Discard image (never saved to disk or cloud storage)
     """
 )
 async def register_patient(
     patient_id: str,
     image: UploadFile = File(..., description="Patient face image (JPEG/PNG)"),
     metadata: Optional[str] = Query(None, description="Optional JSON metadata"),
-    db: Session = Depends(get_db),
     auth: dict = Depends(get_authenticated_user)
 ):
-    """Register a new patient's facial embedding."""
+    """Register a new patient's facial embedding in Firestore."""
     
     # Validate image file
     await validate_image_file(image)
@@ -88,7 +88,6 @@ async def register_patient(
         # Parse optional metadata
         patient_metadata = None
         if metadata:
-            import json
             try:
                 patient_metadata = json.loads(metadata)
             except json.JSONDecodeError:
@@ -97,9 +96,8 @@ async def register_patient(
                     detail="Invalid JSON in metadata parameter"
                 )
         
-        # Store in database
-        patient_service = PatientService(db)
-        patient = patient_service.create_patient(
+        # Store in Firestore
+        result = await firestore_service.save_patient(
             patient_id=patient_id,
             embedding=embedding,
             metadata=patient_metadata
@@ -110,7 +108,7 @@ async def register_patient(
         return RegisterResponse(
             success=True,
             patient_id=patient_id,
-            message="Patient registered successfully",
+            message="Patient registered successfully in Firestore",
             embedding_dimension=len(embedding)
         )
         
@@ -134,7 +132,7 @@ async def register_patient(
 
 
 # =============================================================================
-# POST /identify - Identify patient from face
+# POST /identify - Identify patient from face (Firestore Vector Search)
 # =============================================================================
 
 @router.post(
@@ -143,40 +141,45 @@ async def register_patient(
     responses={
         400: {"model": ErrorResponse, "description": "Invalid image or no face detected"},
         401: {"model": ErrorResponse, "description": "Unauthorized"},
-        404: {"model": IdentifyResponse, "description": "No matching patient found"},
     },
     summary="Identify patient from face",
     description="""
-    Identify a patient by comparing their face against all registered embeddings.
+    Identify a patient by comparing their face against all registered embeddings
+    using Firestore Vector Search (KNN).
     
     **1:N Identification Process:**
     1. Extract facial embedding from uploaded image
-    2. Compare against ALL stored patient embeddings
-    3. Find the closest match using Euclidean distance
-    4. Return match if within similarity threshold
+    2. Send embedding to Firestore Vector Search
+    3. Firestore performs KNN similarity search
+    4. Return best match if within similarity threshold
     
-    **Threshold:**
-    - Default threshold: 0.6 (configurable)
-    - Lower distance = higher confidence
-    - Confidence = 1 - distance
+    **Important:**
+    - Vector similarity is computed by Firestore, NOT locally
+    - Uses cosine or euclidean distance (configurable)
+    - Returns top_k matches (default: 3)
     
     **Use Case:**
     Emergency medical personnel photograph an unconscious patient,
-    the API identifies them and returns their patient_id for medical record lookup.
+    the API identifies them via Firestore Vector Search and returns their patient_id.
     """
 )
 async def identify_patient(
     image: UploadFile = File(..., description="Face image to identify"),
+    top_k: int = Query(
+        default=1,
+        ge=1,
+        le=10,
+        description="Number of nearest neighbors to return"
+    ),
     threshold: Optional[float] = Query(
         None, 
-        ge=0.1, 
+        ge=0.0, 
         le=1.0,
-        description="Custom similarity threshold (default from config)"
+        description="Custom distance threshold (lower = stricter)"
     ),
-    db: Session = Depends(get_db),
     auth: dict = Depends(get_authenticated_user)
 ):
-    """Identify a patient from their face image."""
+    """Identify a patient using Firestore Vector Search."""
     
     # Validate image file
     await validate_image_file(image)
@@ -194,54 +197,38 @@ async def identify_patient(
                 detail="Failed to extract facial features from image"
             )
         
-        # Get all stored embeddings
-        patient_service = PatientService(db)
-        stored_embeddings = patient_service.get_all_embeddings()
-        
-        if not stored_embeddings:
-            logger.info("No patients registered in database")
-            return IdentifyResponse(
-                found=False,
-                patient_id=None,
-                confidence=None,
-                distance=None,
-                message="No patients registered in the system"
-            )
-        
-        # Override threshold if provided
-        if threshold:
-            original_threshold = face_recognition_service.threshold
-            face_recognition_service.threshold = threshold
-        
-        # Compare against all embeddings
-        match = face_recognition_service.compare_embeddings(
-            query_embedding, 
-            stored_embeddings
+        # Use Firestore Vector Search for KNN matching
+        # This is the key difference - no local numpy comparison!
+        matches = await firestore_service.find_similar_faces(
+            query_embedding=query_embedding,
+            top_k=top_k,
+            distance_threshold=threshold
         )
         
-        # Restore original threshold
-        if threshold:
-            face_recognition_service.threshold = original_threshold
-        
-        if match:
-            patient_id, confidence, distance = match
-            logger.info(f"Identified patient: {patient_id} with confidence: {confidence:.4f}")
+        if matches:
+            best_match = matches[0]
+            logger.info(
+                f"Identified patient: {best_match['patient_id']} "
+                f"with confidence: {best_match['confidence']:.4f}"
+            )
             
             return IdentifyResponse(
                 found=True,
-                patient_id=patient_id,
-                confidence=confidence,
-                distance=round(distance, 4),
-                message=f"Patient identified with {confidence*100:.1f}% confidence"
+                patient_id=best_match["patient_id"],
+                confidence=best_match["confidence"],
+                distance=best_match["distance"],
+                message=f"Patient identified with {best_match['confidence']*100:.1f}% confidence",
+                matches=matches if top_k > 1 else None
             )
         else:
-            logger.info("No matching patient found")
+            logger.info("No matching patient found in Firestore")
             return IdentifyResponse(
                 found=False,
                 patient_id=None,
                 confidence=None,
                 distance=None,
-                message="No matching patient found within similarity threshold"
+                message="No matching patient found within similarity threshold",
+                matches=[]
             )
         
     except ValueError as e:
@@ -269,27 +256,19 @@ async def identify_patient(
         404: {"model": ErrorResponse, "description": "Patient not found"},
     },
     summary="Update patient face",
-    description="""
-    Update an existing patient's facial embedding with a new image.
-    
-    **Use Cases:**
-    - Patient's appearance has changed significantly
-    - Original image quality was poor
-    - Re-enrollment for improved accuracy
-    """
+    description="Update an existing patient's facial embedding with a new image."
 )
 async def update_patient(
     patient_id: str,
     image: UploadFile = File(..., description="New face image"),
     metadata: Optional[str] = Query(None, description="Optional JSON metadata to update"),
-    db: Session = Depends(get_db),
     auth: dict = Depends(get_authenticated_user)
 ):
-    """Update a patient's facial embedding."""
+    """Update a patient's facial embedding in Firestore."""
     
     # Check if patient exists
-    patient_service = PatientService(db)
-    if not patient_service.patient_exists(patient_id):
+    existing = await firestore_service.get_patient(patient_id)
+    if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Patient with ID {patient_id} not found"
@@ -314,7 +293,6 @@ async def update_patient(
         # Parse optional metadata
         patient_metadata = None
         if metadata:
-            import json
             try:
                 patient_metadata = json.loads(metadata)
             except json.JSONDecodeError:
@@ -323,8 +301,8 @@ async def update_patient(
                     detail="Invalid JSON in metadata parameter"
                 )
         
-        # Update in database
-        patient = patient_service.update_patient_embedding(
+        # Update in Firestore
+        await firestore_service.update_patient(
             patient_id=patient_id,
             embedding=embedding,
             metadata=patient_metadata
@@ -362,17 +340,15 @@ async def update_patient(
         404: {"model": ErrorResponse, "description": "Patient not found"},
     },
     summary="Delete patient",
-    description="Delete a patient's facial data from the system."
+    description="Delete a patient's facial data from Firestore."
 )
 async def delete_patient(
     patient_id: str,
-    db: Session = Depends(get_db),
     auth: dict = Depends(get_authenticated_user)
 ):
-    """Delete a patient's record and facial embedding."""
+    """Delete a patient's record from Firestore."""
     
-    patient_service = PatientService(db)
-    deleted = patient_service.delete_patient(patient_id)
+    deleted = await firestore_service.delete_patient(patient_id)
     
     if not deleted:
         raise HTTPException(
@@ -385,7 +361,7 @@ async def delete_patient(
     return {
         "success": True,
         "patient_id": patient_id,
-        "message": "Patient deleted successfully"
+        "message": "Patient deleted successfully from Firestore"
     }
 
 
@@ -405,13 +381,11 @@ async def delete_patient(
 )
 async def get_patient(
     patient_id: str,
-    db: Session = Depends(get_db),
     auth: dict = Depends(get_authenticated_user)
 ):
-    """Get patient information by ID."""
+    """Get patient information by ID from Firestore."""
     
-    patient_service = PatientService(db)
-    patient = patient_service.get_patient_by_id(patient_id)
+    patient = await firestore_service.get_patient(patient_id)
     
     if not patient:
         raise HTTPException(
@@ -420,11 +394,11 @@ async def get_patient(
         )
     
     return PatientResponse(
-        id=patient.id,
-        patient_id=patient.patient_id,
-        created_at=patient.created_at,
-        updated_at=patient.updated_at,
-        metadata=patient.metadata
+        patient_id=patient.get("patient_id"),
+        created_at=patient.get("created_at"),
+        updated_at=patient.get("updated_at"),
+        metadata=patient.get("metadata"),
+        embedding_dimension=len(patient.get("embedding_raw", [])) or 128
     )
 
 
@@ -438,31 +412,28 @@ async def get_patient(
         401: {"model": ErrorResponse, "description": "Unauthorized"},
     },
     summary="List patients",
-    description="List all registered patients with pagination."
+    description="List all registered patients from Firestore with pagination."
 )
 async def list_patients(
-    skip: int = Query(0, ge=0, description="Number of records to skip"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum records to return"),
-    db: Session = Depends(get_db),
+    offset: int = Query(0, ge=0, description="Number of records to skip"),
     auth: dict = Depends(get_authenticated_user)
 ):
-    """List all registered patients."""
+    """List all registered patients from Firestore."""
     
-    patient_service = PatientService(db)
-    patients = patient_service.get_all_patients(skip=skip, limit=limit)
-    total = patient_service.count_patients()
+    patients = await firestore_service.list_patients(limit=limit, offset=offset)
+    total = await firestore_service.count_patients()
     
     return {
         "total": total,
-        "skip": skip,
         "limit": limit,
+        "offset": offset,
         "patients": [
             PatientResponse(
-                id=p.id,
-                patient_id=p.patient_id,
-                created_at=p.created_at,
-                updated_at=p.updated_at,
-                metadata=p.metadata
+                patient_id=p.get("patient_id"),
+                created_at=p.get("created_at"),
+                updated_at=p.get("updated_at"),
+                metadata=p.get("metadata")
             ) for p in patients
         ]
     }
@@ -475,20 +446,22 @@ async def list_patients(
 @router.get(
     "/stats",
     summary="System statistics",
-    description="Get statistics about registered patients."
+    description="Get statistics about registered patients and configuration."
 )
 async def get_stats(
-    db: Session = Depends(get_db),
     auth: dict = Depends(get_authenticated_user)
 ):
     """Get system statistics."""
     
-    patient_service = PatientService(db)
-    total_patients = patient_service.count_patients()
+    total_patients = await firestore_service.count_patients()
     
     return {
         "total_patients": total_patients,
         "embedding_dimension": settings.EMBEDDING_DIMENSION,
         "similarity_threshold": settings.SIMILARITY_THRESHOLD,
-        "model": settings.FACE_RECOGNITION_MODEL
+        "distance_measure": settings.DISTANCE_MEASURE,
+        "vector_search_top_k": settings.VECTOR_SEARCH_TOP_K,
+        "face_model": settings.FACE_RECOGNITION_MODEL,
+        "storage": "Google Cloud Firestore",
+        "search_engine": "Firestore Vector Search (KNN)"
     }

@@ -116,9 +116,10 @@ logs/
 test_images/
 uploads/
 
+# Firebase / Google Cloud
+serviceAccount.json
+*-firebase-adminsdk-*.json
+google-credentials.json
+
 # Docker
 docker-compose.override.yml
-
-# Database
-*.db
-*.sqlite3

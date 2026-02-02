@@ -1,14 +1,16 @@
 """
-Medical Facial Recognition API
+Medical Facial Recognition API - Firebase/Firestore Edition
 Main application entry point.
 
 This FastAPI application provides a secure REST API for:
-- Registering patient facial embeddings
-- Identifying patients from face images (1:N matching)
-- Managing patient facial data
+- Registering patient facial embeddings in Firestore
+- Identifying patients using Firestore Vector Search (KNN)
+- Managing patient facial data in the cloud
+
+All vector similarity search is performed by Firestore, not locally.
 
 Author: Medical Tech Team
-Version: 1.0.0
+Version: 2.0.0
 """
 
 import logging
@@ -20,7 +22,6 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 
 from app.core.config import settings
-from app.database import init_db
 from app.routers import patients_router, health_router, auth_router
 
 
@@ -45,26 +46,27 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """
-    Application lifespan context manager.
-    Handles startup and shutdown events.
-    """
+    """Application lifespan context manager."""
     # Startup
     logger.info("=" * 60)
     logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}")
     logger.info("=" * 60)
     
-    # Initialize database tables
+    # Initialize Firestore connection
     try:
-        init_db()
-        logger.info("Database tables initialized successfully")
+        from app.services.firestore_service import firestore_service
+        if firestore_service.is_available():
+            logger.info("Firestore connection established successfully")
+        else:
+            logger.warning("Firestore connection not available")
     except Exception as e:
-        logger.error(f"Failed to initialize database: {str(e)}")
-        # Don't raise - allow app to start even if DB isn't ready
+        logger.error(f"Failed to initialize Firestore: {str(e)}")
     
+    logger.info(f"Firebase Project: {settings.FIREBASE_PROJECT_ID}")
+    logger.info(f"Firestore Collection: {settings.FIRESTORE_COLLECTION}")
     logger.info(f"Face recognition model: {settings.FACE_RECOGNITION_MODEL}")
     logger.info(f"Similarity threshold: {settings.SIMILARITY_THRESHOLD}")
-    logger.info(f"Max upload size: {settings.MAX_UPLOAD_SIZE_MB}MB")
+    logger.info(f"Distance measure: {settings.DISTANCE_MEASURE}")
     logger.info("Application started successfully")
     
     yield
@@ -81,28 +83,29 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.APP_NAME,
     description="""
-## Medical Facial Recognition API
+## Medical Facial Recognition API - Firebase/Firestore Edition
 
-A secure REST API for patient identification using facial recognition technology.
+A secure, cloud-native REST API for patient identification using facial recognition 
+with Google Cloud Firestore as the backend and Firestore Vector Search for similarity matching.
 
 ### Features
 
-- **Patient Registration**: Register patient faces by extracting and storing facial embeddings
-- **1:N Identification**: Identify patients by comparing their face against all registered embeddings
-- **Secure Storage**: Only facial embeddings are stored, never the actual images
-- **High Performance**: Vectorized numpy operations for fast comparison
+- **Patient Registration**: Register patient faces by extracting and storing facial embeddings in Firestore
+- **1:N Identification**: Identify patients using Firestore Vector Search (KNN) - no local computation
+- **Secure Cloud Storage**: Only facial embeddings are stored in Firestore, never images
+- **High Performance**: Native vector similarity search powered by Google Cloud
 
-### Security
+### Architecture
 
-- API Key or JWT authentication required
-- No image storage (privacy-first design)
-- Audit logging for all operations
-- Rate limiting protection
+- **Face Embedding**: face_recognition library (128D vectors)
+- **Storage**: Google Cloud Firestore
+- **Vector Search**: Firestore Vector Search (KNN with cosine/euclidean distance)
+- **Authentication**: API Key or JWT
 
-### Use Case
+### Key Difference from v1
 
-Emergency medical personnel can photograph an unconscious patient,
-and the API will identify them and return their patient ID for medical record lookup.
+All vector similarity computations are performed by Firestore, not locally.
+No numpy comparisons, no local database - everything is cloud-native.
     """,
     version=settings.APP_VERSION,
     docs_url="/docs",
@@ -116,17 +119,15 @@ and the API will identify them and return their patient ID for medical record lo
 # Middleware
 # =============================================================================
 
-# CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Configure appropriately for production
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-# Request logging middleware
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
     """Log all incoming requests."""
@@ -182,13 +183,8 @@ async def global_exception_handler(request: Request, exc: Exception):
 # Include Routers
 # =============================================================================
 
-# Health check routes (no auth required)
 app.include_router(health_router)
-
-# Authentication routes
 app.include_router(auth_router)
-
-# Patient management routes (auth required)
 app.include_router(patients_router)
 
 

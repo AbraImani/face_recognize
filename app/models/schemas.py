@@ -1,36 +1,25 @@
 """
 Pydantic schemas for request/response validation.
+Firebase/Firestore architecture - simplified schemas.
 """
 
 from datetime import datetime
 from typing import Optional, List, Any
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 
 
 # =============================================================================
 # Patient Schemas
 # =============================================================================
 
-class PatientBase(BaseModel):
-    """Base schema for patient data."""
+class PatientCreate(BaseModel):
+    """Schema for patient registration."""
     patient_id: str = Field(
         ..., 
         min_length=1, 
         max_length=255,
         description="External patient identifier from medical system"
     )
-
-
-class PatientCreate(PatientBase):
-    """Schema for patient registration (embedding added by service)."""
-    metadata: Optional[dict] = Field(
-        None, 
-        description="Optional additional patient metadata"
-    )
-
-
-class PatientUpdate(BaseModel):
-    """Schema for updating patient embedding."""
     metadata: Optional[dict] = Field(
         None, 
         description="Optional additional patient metadata"
@@ -38,15 +27,12 @@ class PatientUpdate(BaseModel):
 
 
 class PatientResponse(BaseModel):
-    """Schema for patient response."""
-    id: int
+    """Schema for patient response from Firestore."""
     patient_id: str
-    created_at: datetime
-    updated_at: datetime
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
     metadata: Optional[dict] = None
-    
-    class Config:
-        from_attributes = True
+    embedding_dimension: Optional[int] = 128
 
 
 class PatientListResponse(BaseModel):
@@ -74,26 +60,20 @@ class IdentifyResponse(BaseModel):
     )
     distance: Optional[float] = Field(
         None,
-        description="Euclidean distance to closest match"
+        description="Distance to closest match (lower is better)"
     )
     message: str = Field(..., description="Human-readable result message")
+    matches: Optional[List[dict]] = Field(
+        None,
+        description="All matches within threshold (for top_k > 1)"
+    )
     
-    @validator('confidence', pre=True, always=True)
+    @field_validator('confidence', mode='before')
+    @classmethod
     def round_confidence(cls, v):
         if v is not None:
             return round(v, 4)
         return v
-
-
-class IdentifyMultipleResponse(BaseModel):
-    """Schema for returning multiple potential matches."""
-    found: bool
-    matches: List[dict] = Field(
-        default_factory=list,
-        description="List of potential matches with patient_id and confidence"
-    )
-    best_match: Optional[dict] = None
-    message: str
 
 
 # =============================================================================
@@ -119,7 +99,7 @@ class HealthResponse(BaseModel):
     """Schema for health check response."""
     status: str = Field(..., description="Overall service status")
     version: str = Field(..., description="API version")
-    database: str = Field(..., description="Database connection status")
+    firestore: str = Field(..., description="Firestore connection status")
     face_recognition: str = Field(..., description="Face recognition service status")
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 
@@ -134,14 +114,6 @@ class ErrorResponse(BaseModel):
     code: str
     message: str
     details: Optional[Any] = None
-
-
-class ValidationErrorResponse(BaseModel):
-    """Schema for validation error responses."""
-    error: bool = True
-    code: str = "VALIDATION_ERROR"
-    message: str = "Request validation failed"
-    details: List[dict]
 
 
 # =============================================================================

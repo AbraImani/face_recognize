@@ -1,4 +1,4 @@
-# Medical Facial Recognition API
+# Medical Facial Recognition API - Firebase Edition
 # Multi-stage Docker build for optimized production image
 
 # =============================================================================
@@ -38,8 +38,8 @@ FROM python:3.11-slim-bookworm AS runtime
 
 # Labels
 LABEL maintainer="Medical Tech Team"
-LABEL description="Medical Facial Recognition API"
-LABEL version="1.0.0"
+LABEL description="Medical Facial Recognition API - Firebase/Firestore Edition"
+LABEL version="2.0.0"
 
 # Install runtime dependencies only
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -65,7 +65,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 # Copy application code
 COPY --chown=appuser:appgroup . .
 
-# Create necessary directories
+# Create logs directory
 RUN mkdir -p /app/logs && chown -R appuser:appgroup /app
 
 # Switch to non-root user
@@ -80,8 +80,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 EXPOSE 8000
 
 # Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')" || exit 1
 
 # Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

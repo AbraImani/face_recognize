@@ -1,22 +1,18 @@
-# Models module
-from app.models.db_models import Patient
+# Models module - Pydantic schemas for Firebase architecture
 from app.models.schemas import (
     PatientCreate,
-    PatientUpdate,
     PatientResponse,
-    IdentifyRequest,
     IdentifyResponse,
     HealthResponse,
-    ErrorResponse
+    ErrorResponse,
+    RegisterResponse
 )
 
 __all__ = [
-    "Patient",
     "PatientCreate",
-    "PatientUpdate", 
     "PatientResponse",
-    "IdentifyRequest",
     "IdentifyResponse",
     "HealthResponse",
-    "ErrorResponse"
+    "ErrorResponse",
+    "RegisterResponse"
 ]
