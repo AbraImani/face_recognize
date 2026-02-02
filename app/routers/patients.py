@@ -26,10 +26,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["Patients"])
 
 
-# =============================================================================
 # POST /register/{patient_id} - Register patient face
-# =============================================================================
-
 @router.post(
     "/register/{patient_id}",
     response_model=RegisterResponse,
@@ -131,10 +128,7 @@ async def register_patient(
         del image_data
 
 
-# =============================================================================
 # POST /identify - Identify patient from face (Firestore Vector Search)
-# =============================================================================
-
 @router.post(
     "/identify",
     response_model=IdentifyResponse,
@@ -243,10 +237,7 @@ async def identify_patient(
         del image_data
 
 
-# =============================================================================
 # PUT /patient/{patient_id} - Update patient embedding
-# =============================================================================
-
 @router.put(
     "/patient/{patient_id}",
     response_model=RegisterResponse,
@@ -328,10 +319,7 @@ async def update_patient(
         del image_data
 
 
-# =============================================================================
 # DELETE /patient/{patient_id} - Delete patient
-# =============================================================================
-
 @router.delete(
     "/patient/{patient_id}",
     responses={
@@ -365,10 +353,7 @@ async def delete_patient(
     }
 
 
-# =============================================================================
 # GET /patient/{patient_id} - Get patient info
-# =============================================================================
-
 @router.get(
     "/patient/{patient_id}",
     response_model=PatientResponse,
@@ -402,10 +387,7 @@ async def get_patient(
     )
 
 
-# =============================================================================
 # GET /patients - List all patients
-# =============================================================================
-
 @router.get(
     "/patients",
     responses={
@@ -439,10 +421,7 @@ async def list_patients(
     }
 
 
-# =============================================================================
 # GET /stats - Get system statistics
-# =============================================================================
-
 @router.get(
     "/stats",
     summary="System statistics",

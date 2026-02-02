@@ -15,10 +15,7 @@ import json
 import time
 import requests
 
-# =============================================================================
 # Configuration
-# =============================================================================
-
 BASE_URL = os.getenv("API_URL", "http://localhost:8000")
 API_KEY = os.getenv("API_KEY", "your-secure-api-key-change-in-production")
 
@@ -29,10 +26,7 @@ HEADERS = {
 TEST_PATIENT_ID = "TEST_PATIENT_001"
 
 
-# =============================================================================
 # Utility Functions
-# =============================================================================
-
 def print_section(title: str):
     """Print a section header."""
     print("\n" + "=" * 60)
@@ -42,16 +36,13 @@ def print_section(title: str):
 
 def print_result(name: str, success: bool, response: dict = None):
     """Print test result."""
-    status = "✅ PASS" if success else "❌ FAIL"
+    status = "PASS" if success else "FAIL"
     print(f"\n{status}: {name}")
     if response:
         print(f"Response: {json.dumps(response, indent=2, default=str)}")
 
 
-# =============================================================================
 # Test Functions
-# =============================================================================
-
 def test_health():
     """Test health check endpoint."""
     print_section("Testing Health Check")
@@ -167,7 +158,7 @@ def test_identify_patient(image_path: str):
         print_result("Patient Identification", success, data)
         
         if data.get("found"):
-            print(f"\n🎯 Match trouvé: {data.get('patient_id')}")
+            print(f"\nMatch trouvé: {data.get('patient_id')}")
             print(f"   Confidence: {data.get('confidence', 0) * 100:.1f}%")
             print(f"   Distance: {data.get('distance')}")
         
@@ -269,13 +260,10 @@ def test_delete_patient():
         return False
 
 
-# =============================================================================
 # Main Test Runner
-# =============================================================================
-
 def run_all_tests(face_image_path: str = None):
     """Run all tests."""
-    print("\n" + "🏥 Medical Facial Recognition API - Firebase Edition - Tests".center(60))
+    print("\n" + "Medical Facial Recognition API - Firebase Edition - Tests".center(60))
     print(f"Target: {BASE_URL}")
     print(f"Test Image: {face_image_path or 'Not provided'}")
     
@@ -318,13 +306,13 @@ def run_all_tests(face_image_path: str = None):
     print(f"\nResults: {passed}/{total} tests passed")
     
     for test_name, result in results.items():
-        status = "✅" if result else "❌"
+        status = "PASS" if result else "FAIL"
         print(f"  {status} {test_name}")
     
     if passed == total:
-        print("\n🎉 All tests passed!")
+        print("\nAll tests passed!")
     else:
-        print(f"\n⚠️  {total - passed} test(s) failed")
+        print(f"\n{total - passed} test(s) failed")
     
     return passed == total
 

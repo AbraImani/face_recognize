@@ -8,10 +8,7 @@ from typing import Optional, List, Any
 from pydantic import BaseModel, Field, field_validator
 
 
-# =============================================================================
 # Patient Schemas
-# =============================================================================
-
 class PatientCreate(BaseModel):
     """Schema for patient registration."""
     patient_id: str = Field(
@@ -41,10 +38,7 @@ class PatientListResponse(BaseModel):
     patients: List[PatientResponse]
 
 
-# =============================================================================
 # Identification Schemas
-# =============================================================================
-
 class IdentifyResponse(BaseModel):
     """Schema for identification response."""
     found: bool = Field(..., description="Whether a matching patient was found")
@@ -76,10 +70,7 @@ class IdentifyResponse(BaseModel):
         return v
 
 
-# =============================================================================
 # Registration Schemas
-# =============================================================================
-
 class RegisterResponse(BaseModel):
     """Schema for registration response."""
     success: bool
@@ -91,10 +82,7 @@ class RegisterResponse(BaseModel):
     )
 
 
-# =============================================================================
 # Health Check Schemas
-# =============================================================================
-
 class HealthResponse(BaseModel):
     """Schema for health check response."""
     status: str = Field(..., description="Overall service status")
@@ -104,10 +92,7 @@ class HealthResponse(BaseModel):
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 
 
-# =============================================================================
 # Error Schemas
-# =============================================================================
-
 class ErrorResponse(BaseModel):
     """Schema for error responses."""
     error: bool = True
@@ -116,10 +101,7 @@ class ErrorResponse(BaseModel):
     details: Optional[Any] = None
 
 
-# =============================================================================
 # Authentication Schemas
-# =============================================================================
-
 class TokenRequest(BaseModel):
     """Schema for token request."""
     api_key: str = Field(..., description="API key for authentication")

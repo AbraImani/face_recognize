@@ -10,7 +10,7 @@ This FastAPI application provides a secure REST API for:
 All vector similarity search is performed by Firestore, not locally.
 
 Author: Medical Tech Team
-Version: 2.0.0
+Version: 0.0.1
 """
 
 import logging
@@ -25,10 +25,7 @@ from app.core.config import settings
 from app.routers import patients_router, health_router, auth_router
 
 
-# =============================================================================
 # Logging Configuration
-# =============================================================================
-
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -40,10 +37,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-# =============================================================================
 # Application Lifespan
-# =============================================================================
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan context manager."""
@@ -75,11 +69,7 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down application...")
     logger.info("Application shutdown complete")
 
-
-# =============================================================================
 # FastAPI Application
-# =============================================================================
-
 app = FastAPI(
     title=settings.APP_NAME,
     description="""
@@ -115,10 +105,7 @@ No numpy comparisons, no local database - everything is cloud-native.
 )
 
 
-# =============================================================================
 # Middleware
-# =============================================================================
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -137,10 +124,7 @@ async def log_requests(request: Request, call_next):
     return response
 
 
-# =============================================================================
 # Exception Handlers
-# =============================================================================
-
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """Handle request validation errors with detailed messages."""
@@ -178,20 +162,13 @@ async def global_exception_handler(request: Request, exc: Exception):
         }
     )
 
-
-# =============================================================================
 # Include Routers
-# =============================================================================
-
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(patients_router)
 
 
-# =============================================================================
 # Development Entry Point
-# =============================================================================
-
 if __name__ == "__main__":
     import uvicorn
     
